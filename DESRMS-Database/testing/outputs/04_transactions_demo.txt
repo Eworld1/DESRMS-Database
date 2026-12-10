@@ -1,0 +1,154 @@
+
+=== Starting point ===
+SELECT (SELECT COUNT(*) FROM departments) AS departments,
+       (SELECT COUNT(*) FROM results)     AS results;
+ departments | results 
+-------------+---------
+           4 |      21
+(1 row)
+
+
+=== Demo 1: COMMIT - both statements are saved together ===
+BEGIN;
+BEGIN
+INSERT INTO departments (department_code, department_name)
+VALUES ('LAW', 'Law and Governance (transaction demo)');
+INSERT 0 1
+INSERT INTO courses (course_code, course_title, department_id, credit_hours)
+VALUES ('LAW101', 'Introduction to Law (transaction demo)',
+        (SELECT department_id FROM departments WHERE department_code = 'LAW'), 3);
+INSERT 0 1
+COMMIT;
+COMMIT
+SELECT d.department_code, c.course_code
+FROM departments d JOIN courses c ON c.department_id = d.department_id
+WHERE d.department_code = 'LAW';
+ department_code | course_code 
+-----------------+-------------
+ LAW             | LAW101
+(1 row)
+
+
+=== Demo 2: ROLLBACK - a change is undone completely ===
+BEGIN;
+BEGIN
+UPDATE results SET score = 0;
+UPDATE 21
+SELECT ROUND(AVG(percentage), 1) AS average_inside_transaction FROM v_result_details;
+ average_inside_transaction 
+----------------------------
+                        0.0
+(1 row)
+
+ROLLBACK;
+ROLLBACK
+SELECT ROUND(AVG(percentage), 1) AS average_after_rollback FROM v_result_details;
+ average_after_rollback 
+------------------------
+                   67.9
+(1 row)
+
+
+=== Demo 3: an ERROR cancels the whole transaction ===
+BEGIN;
+BEGIN
+INSERT INTO results (student_id, exam_id, score)
+SELECT 'STU-2026-0005', e.exam_id, 40
+FROM examinations e JOIN courses c ON c.course_id = e.course_id
+WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test';
+INSERT 0 1
+INSERT INTO results (student_id, exam_id, score)
+SELECT 'STU-2026-0007', e.exam_id, 75
+FROM examinations e JOIN courses c ON c.course_id = e.course_id
+WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test';
+psql: sql/04_transactions_demo.sql:64: ERROR:  Score 75.00 exceeds the maximum marks (50.00) for this examination.
+CONTEXT:  PL/pgSQL function check_score_within_max() line 10 at RAISE
+ROLLBACK;
+ROLLBACK
+SELECT COUNT(*) AS results_for_stu_0005_in_prog211     -- 0: the valid insert was cancelled too
+FROM v_result_details
+WHERE student_id = 'STU-2026-0005' AND course_code = 'PROG211';
+ results_for_stu_0005_in_prog211 
+---------------------------------
+                               0
+(1 row)
+
+
+=== Demo 4: SAVEPOINT - undo only part of a transaction ===
+BEGIN;
+BEGIN
+INSERT INTO results (student_id, exam_id, score)
+SELECT 'STU-2026-0005', e.exam_id, 40
+FROM examinations e JOIN courses c ON c.course_id = e.course_id
+WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test';
+INSERT 0 1
+SAVEPOINT before_risky_insert;
+SAVEPOINT
+INSERT INTO results (student_id, exam_id, score)                -- ERROR (expected)
+SELECT 'STU-2026-0007', e.exam_id, 75
+FROM examinations e JOIN courses c ON c.course_id = e.course_id
+WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test';
+psql: sql/04_transactions_demo.sql:86: ERROR:  Score 75.00 exceeds the maximum marks (50.00) for this examination.
+CONTEXT:  PL/pgSQL function check_score_within_max() line 10 at RAISE
+ROLLBACK TO SAVEPOINT before_risky_insert;
+ROLLBACK
+COMMIT;
+COMMIT
+SELECT student_id, course_code, exam_title, score, percentage, grade
+FROM v_result_details
+WHERE student_id = 'STU-2026-0005' AND course_code = 'PROG211';
+  student_id   | course_code |    exam_title     | score | percentage | grade 
+---------------+-------------+-------------------+-------+------------+-------
+ STU-2026-0005 | PROG211     | Mid-Semester Test | 40.00 |      80.00 | A
+(1 row)
+
+
+=== Demo 5: a stored procedure is all-or-nothing ===
+SELECT COUNT(*) AS log_entries_before FROM activity_log;
+ log_entries_before 
+--------------------
+                  1
+(1 row)
+
+DO $$
+DECLARE
+    v_exam_id INT;
+BEGIN
+    SELECT e.exam_id INTO v_exam_id
+    FROM examinations e JOIN courses c ON c.course_id = e.course_id
+    WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test';
+    CALL sp_record_result('STU-2026-0007', v_exam_id, 75, 1);      -- 75 > 50: refused
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Procedure refused the score: %', SQLERRM;
+END;
+$$;
+psql: sql/04_transactions_demo.sql:111: NOTICE:  Procedure refused the score: Score 75.00 exceeds the maximum marks (50.00) for this examination.
+DO
+SELECT COUNT(*) AS log_entries_after FROM activity_log;
+ log_entries_after 
+-------------------
+                 1
+(1 row)
+
+
+=== Clean-up: remove everything this file added (one transaction) ===
+BEGIN;
+BEGIN
+DELETE FROM results
+WHERE student_id = 'STU-2026-0005'
+  AND exam_id = (SELECT e.exam_id FROM examinations e JOIN courses c ON c.course_id = e.course_id
+                 WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test');
+DELETE 1
+DELETE FROM courses     WHERE course_code = 'LAW101';
+DELETE 1
+DELETE FROM departments WHERE department_code = 'LAW';
+DELETE 1
+COMMIT;
+COMMIT
+SELECT (SELECT COUNT(*) FROM departments) AS departments,
+       (SELECT COUNT(*) FROM results)     AS results;
+ departments | results 
+-------------+---------
+           4 |      21
+(1 row)
+

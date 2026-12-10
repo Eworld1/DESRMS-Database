@@ -1,0 +1,161 @@
+BEGIN;
+BEGIN
+CREATE FUNCTION pg_temp.expect_failure(test_name TEXT, sql_text TEXT)
+RETURNS VOID AS $$
+BEGIN
+    EXECUTE sql_text;
+    RAISE NOTICE 'FAIL  %  (the statement was accepted)', test_name;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'PASS  %  -> %', test_name, SQLERRM;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION
+SELECT pg_temp.expect_failure('Duplicate student email',
+  $q$INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+     VALUES ('Test','User','Male','2004-01-01','aminata.kamara@demo.desrms.local','+232 76 111 111',1,100)$q$);
+psql: sql/05_constraint_tests.sql:30: NOTICE:  PASS  Duplicate student email  -> duplicate key value violates unique constraint "students_email_key"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Invalid student level',
+  $q$INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+     VALUES ('Test','User','Male','2004-01-01','test1@demo.desrms.local','+232 76 111 111',1,250)$q$);
+psql: sql/05_constraint_tests.sql:35: NOTICE:  PASS  Invalid student level  -> new row for relation "students" violates check constraint "chk_student_level"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Invalid email format',
+  $q$INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+     VALUES ('Test','User','Male','2004-01-01','not-an-email','+232 76 111 111',1,100)$q$);
+psql: sql/05_constraint_tests.sql:40: NOTICE:  PASS  Invalid email format  -> new row for relation "students" violates check constraint "chk_student_email"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Student with unknown department',
+  $q$INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+     VALUES ('Test','User','Male','2004-01-01','test2@demo.desrms.local','+232 76 111 111',9999,100)$q$);
+psql: sql/05_constraint_tests.sql:45: NOTICE:  PASS  Student with unknown department  -> insert or update on table "students" violates foreign key constraint "fk_student_department"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Missing first name',
+  $q$INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+     VALUES (NULL,'User','Male','2004-01-01','test3@demo.desrms.local','+232 76 111 111',1,100)$q$);
+psql: sql/05_constraint_tests.sql:50: NOTICE:  PASS  Missing first name  -> null value in column "first_name" of relation "students" violates not-null constraint
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Score above maximum marks',
+  $q$INSERT INTO results (student_id, exam_id, score)
+     SELECT 'STU-2026-0005', e.exam_id, 75
+     FROM examinations e JOIN courses c ON c.course_id = e.course_id
+     WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test'$q$);
+psql: sql/05_constraint_tests.sql:57: NOTICE:  PASS  Score above maximum marks  -> Score 75.00 exceeds the maximum marks (50.00) for this examination.
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Negative score',
+  $q$INSERT INTO results (student_id, exam_id, score)
+     SELECT 'STU-2026-0005', e.exam_id, -5
+     FROM examinations e JOIN courses c ON c.course_id = e.course_id
+     WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test'$q$);
+psql: sql/05_constraint_tests.sql:64: NOTICE:  PASS  Negative score  -> new row for relation "results" violates check constraint "chk_result_score"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Duplicate result for same student and exam',
+  $q$INSERT INTO results (student_id, exam_id, score)
+     SELECT 'STU-2026-0001', e.exam_id, 10
+     FROM examinations e JOIN courses c ON c.course_id = e.course_id
+     WHERE c.course_code = 'PROG211' AND e.exam_title = 'Mid-Semester Test'$q$);
+psql: sql/05_constraint_tests.sql:71: NOTICE:  PASS  Duplicate result for same student and exam  -> duplicate key value violates unique constraint "uq_one_result_per_student_exam"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Lower max marks below recorded score',
+  $q$UPDATE examinations SET max_marks = 40
+     WHERE exam_title = 'Mid-Semester Test'
+       AND course_id = (SELECT course_id FROM courses WHERE course_code = 'PROG211')$q$);
+psql: sql/05_constraint_tests.sql:77: NOTICE:  PASS  Lower max marks below recorded score  -> Maximum marks cannot be lower than an existing score (44.00).
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Delete course with examinations',
+  $q$DELETE FROM courses WHERE course_code = 'PROG211'$q$);
+psql: sql/05_constraint_tests.sql:81: NOTICE:  PASS  Delete course with examinations  -> update or delete on table "courses" violates foreign key constraint "fk_exam_course" on table "examinations"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Delete examination with results',
+  $q$DELETE FROM examinations WHERE exam_title = 'SQL Practical'$q$);
+psql: sql/05_constraint_tests.sql:85: NOTICE:  PASS  Delete examination with results  -> update or delete on table "examinations" violates foreign key constraint "fk_result_exam" on table "results"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+SELECT pg_temp.expect_failure('Plain-text administrator password',
+  $q$INSERT INTO administrators (username, full_name, email, password_hash)
+     VALUES ('hacker','Test','x@demo.desrms.local','password123')$q$);
+psql: sql/05_constraint_tests.sql:90: NOTICE:  PASS  Plain-text administrator password  -> new row for relation "administrators" violates check constraint "chk_admin_password_format"
+ expect_failure 
+----------------
+ 
+(1 row)
+
+INSERT INTO students (first_name, last_name, gender, date_of_birth, email, phone, department_id, level)
+VALUES ('Auto','Generated','Female','2005-02-02','auto.id@demo.desrms.local','+232 76 222 222',1,100)
+RETURNING student_id AS "13. generated_student_id";
+ 13. generated_student_id 
+--------------------------
+ STU-2026-0016
+(1 row)
+
+INSERT 0 1
+DELETE FROM students WHERE student_id = 'STU-2026-0010';
+DELETE 1
+SELECT COUNT(*) AS "14. results_left_for_deleted_student (expect 0)"
+FROM results WHERE student_id = 'STU-2026-0010';
+ 14. results_left_for_deleted_student (expect 0) 
+-------------------------------------------------
+                                               0
+(1 row)
+
+SELECT student_id, percentage, grade, status AS "15a. before"
+FROM v_result_details WHERE student_id = 'STU-2026-0006' AND course_code = 'PROG211';
+  student_id   | percentage | grade | 15a. before 
+---------------+------------+-------+-------------
+ STU-2026-0006 |      44.00 | F     | FAIL
+(1 row)
+
+UPDATE grading_scale SET min_percent = 40 WHERE grade_letter = 'D';
+UPDATE 1
+SELECT student_id, percentage, grade, status AS "15b. after D moved to 40%"
+FROM v_result_details WHERE student_id = 'STU-2026-0006' AND course_code = 'PROG211';
+  student_id   | percentage | grade | 15b. after D moved to 40% 
+---------------+------------+-------+---------------------------
+ STU-2026-0006 |      44.00 | D     | PASS
+(1 row)
+
+ROLLBACK;
+ROLLBACK

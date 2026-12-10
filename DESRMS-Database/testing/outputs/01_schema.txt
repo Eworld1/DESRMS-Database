@@ -1,0 +1,425 @@
+SET client_min_messages = warning;
+SET
+DROP PROCEDURE IF EXISTS sp_record_result(VARCHAR, INT, NUMERIC, INT) CASCADE;
+DROP PROCEDURE
+DROP PROCEDURE IF EXISTS sp_promote_students(INT, INT, INT, INT) CASCADE;
+DROP PROCEDURE
+DROP FUNCTION IF EXISTS fn_grade_for(NUMERIC)          CASCADE;
+DROP FUNCTION
+DROP FUNCTION IF EXISTS fn_student_average(VARCHAR)    CASCADE;
+DROP FUNCTION
+DROP VIEW     IF EXISTS v_student_performance CASCADE;
+DROP VIEW
+DROP VIEW     IF EXISTS v_course_statistics   CASCADE;
+DROP VIEW
+DROP VIEW     IF EXISTS v_result_details CASCADE;
+DROP VIEW
+DROP TABLE    IF EXISTS activity_log     CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS results          CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS grading_scale    CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS examinations     CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS courses          CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS students         CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS administrators   CASCADE;
+DROP TABLE
+DROP TABLE    IF EXISTS departments      CASCADE;
+DROP TABLE
+DROP SEQUENCE IF EXISTS student_number_seq CASCADE;
+DROP SEQUENCE
+DROP FUNCTION IF EXISTS generate_student_id()       CASCADE;
+DROP FUNCTION
+DROP FUNCTION IF EXISTS set_updated_at()            CASCADE;
+DROP FUNCTION
+DROP FUNCTION IF EXISTS check_score_within_max()    CASCADE;
+DROP FUNCTION
+DROP FUNCTION IF EXISTS check_max_marks_not_below_scores() CASCADE;
+DROP FUNCTION
+CREATE SEQUENCE student_number_seq START WITH 1 INCREMENT BY 1;
+CREATE SEQUENCE
+CREATE FUNCTION generate_student_id()
+RETURNS VARCHAR AS $$
+BEGIN
+    RETURN 'STU-'
+        || EXTRACT(YEAR FROM CURRENT_DATE)::INT
+        || '-'
+        || LPAD(nextval('student_number_seq')::TEXT, 4, '0');
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION
+CREATE TABLE departments (
+    department_id    SERIAL       PRIMARY KEY,
+    department_code  VARCHAR(10)  NOT NULL UNIQUE,
+    department_name  VARCHAR(100) NOT NULL UNIQUE,
+    created_at       TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE
+CREATE TABLE administrators (
+    admin_id       SERIAL       PRIMARY KEY,
+    username       VARCHAR(50)  NOT NULL UNIQUE,
+    full_name      VARCHAR(100) NOT NULL,
+    email          VARCHAR(120) NOT NULL UNIQUE,
+    password_hash  VARCHAR(255) NOT NULL,
+    role           VARCHAR(20)  NOT NULL DEFAULT 'admin',
+    is_active      BOOLEAN      NOT NULL DEFAULT TRUE,
+    last_login     TIMESTAMP,
+    created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_admin_role
+        CHECK (role IN ('super_admin', 'admin')),
+    CONSTRAINT chk_admin_username_length
+        CHECK (LENGTH(username) >= 3),
+    CONSTRAINT chk_admin_password_format
+        CHECK (password_hash LIKE 'pbkdf2_sha256$%')
+);
+CREATE TABLE
+CREATE TABLE students (
+    student_id     VARCHAR(15)  PRIMARY KEY DEFAULT generate_student_id(),
+    first_name     VARCHAR(50)  NOT NULL,
+    last_name      VARCHAR(50)  NOT NULL,
+    gender         VARCHAR(10)  NOT NULL,
+    date_of_birth  DATE         NOT NULL,
+    email          VARCHAR(120) NOT NULL UNIQUE,
+    phone          VARCHAR(20)  NOT NULL,
+    department_id  INT          NOT NULL,
+    level          SMALLINT     NOT NULL,
+    created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_student_department
+        FOREIGN KEY (department_id) REFERENCES departments(department_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT chk_student_gender
+        CHECK (gender IN ('Male', 'Female')),
+    CONSTRAINT chk_student_level
+        CHECK (level IN (100, 200, 300, 400)),
+    CONSTRAINT chk_student_email
+        CHECK (email ~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+    CONSTRAINT chk_student_phone
+        CHECK (phone ~ '^\+?[0-9 ]{7,20}$'),
+    CONSTRAINT chk_student_dob
+        CHECK (date_of_birth > DATE '1900-01-01')
+);
+CREATE TABLE
+CREATE TABLE courses (
+    course_id      SERIAL       PRIMARY KEY,
+    course_code    VARCHAR(10)  NOT NULL UNIQUE,
+    course_title   VARCHAR(150) NOT NULL,
+    department_id  INT          NOT NULL,
+    credit_hours   SMALLINT     NOT NULL,
+    description    TEXT,
+    created_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_course_department
+        FOREIGN KEY (department_id) REFERENCES departments(department_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT chk_course_credit_hours
+        CHECK (credit_hours BETWEEN 1 AND 6),
+    CONSTRAINT chk_course_code_format
+        CHECK (course_code ~ '^[A-Z]{2,6}[0-9]{3,4}$')
+);
+CREATE TABLE
+CREATE TABLE examinations (
+    exam_id     SERIAL        PRIMARY KEY,
+    course_id   INT           NOT NULL,
+    exam_title  VARCHAR(100)  NOT NULL,
+    exam_type   VARCHAR(20)   NOT NULL,
+    exam_date   DATE          NOT NULL,
+    max_marks   NUMERIC(6,2)  NOT NULL,
+    created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_exam_course
+        FOREIGN KEY (course_id) REFERENCES courses(course_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT chk_exam_type
+        CHECK (exam_type IN ('Quiz', 'Test', 'Mid-Semester', 'Final', 'Practical')),
+    CONSTRAINT chk_exam_max_marks
+        CHECK (max_marks > 0 AND max_marks <= 1000),
+    CONSTRAINT uq_exam_title_per_course
+        UNIQUE (course_id, exam_title)
+);
+CREATE TABLE
+CREATE TABLE grading_scale (
+    grade_id      SERIAL        PRIMARY KEY,
+    grade_letter  VARCHAR(2)    NOT NULL UNIQUE,
+    min_percent   NUMERIC(5,2)  NOT NULL UNIQUE,
+    grade_point   NUMERIC(3,2)  NOT NULL,
+    remark        VARCHAR(30)   NOT NULL,
+    is_pass       BOOLEAN       NOT NULL,
+    updated_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_grade_min_percent
+        CHECK (min_percent BETWEEN 0 AND 100),
+    CONSTRAINT chk_grade_point
+        CHECK (grade_point BETWEEN 0 AND 5)
+);
+CREATE TABLE
+CREATE TABLE results (
+    result_id    SERIAL        PRIMARY KEY,
+    student_id   VARCHAR(15)   NOT NULL,
+    exam_id      INT           NOT NULL,
+    score        NUMERIC(6,2)  NOT NULL,
+    recorded_by  INT,
+    recorded_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_result_student
+        FOREIGN KEY (student_id) REFERENCES students(student_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_result_exam
+        FOREIGN KEY (exam_id) REFERENCES examinations(exam_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT fk_result_admin
+        FOREIGN KEY (recorded_by) REFERENCES administrators(admin_id)
+        ON DELETE SET NULL,
+    CONSTRAINT chk_result_score
+        CHECK (score >= 0),
+    CONSTRAINT uq_one_result_per_student_exam
+        UNIQUE (student_id, exam_id)
+);
+CREATE TABLE
+CREATE TABLE activity_log (
+    log_id      SERIAL       PRIMARY KEY,
+    admin_id    INT,
+    action      VARCHAR(20)  NOT NULL,
+    entity      VARCHAR(30)  NOT NULL,
+    details     TEXT         NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_log_admin
+        FOREIGN KEY (admin_id) REFERENCES administrators(admin_id)
+        ON DELETE SET NULL,
+    CONSTRAINT chk_log_action
+        CHECK (action IN ('CREATE', 'UPDATE', 'DELETE', 'LOGIN', 'LOGOUT', 'EXPORT'))
+);
+CREATE TABLE
+CREATE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at := CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION
+CREATE TRIGGER trg_students_updated_at
+    BEFORE UPDATE ON students
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER
+CREATE TRIGGER trg_courses_updated_at
+    BEFORE UPDATE ON courses
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER
+CREATE TRIGGER trg_examinations_updated_at
+    BEFORE UPDATE ON examinations
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER
+CREATE TRIGGER trg_results_updated_at
+    BEFORE UPDATE ON results
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER
+CREATE TRIGGER trg_grading_scale_updated_at
+    BEFORE UPDATE ON grading_scale
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER
+CREATE FUNCTION check_score_within_max()
+RETURNS TRIGGER AS $$
+DECLARE
+    exam_max NUMERIC(6,2);
+BEGIN
+    SELECT max_marks INTO exam_max
+    FROM examinations
+    WHERE exam_id = NEW.exam_id;
+
+    IF NEW.score > exam_max THEN
+        RAISE EXCEPTION 'Score % exceeds the maximum marks (%) for this examination.',
+            NEW.score, exam_max
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION
+CREATE TRIGGER trg_results_score_within_max
+    BEFORE INSERT OR UPDATE OF score, exam_id ON results
+    FOR EACH ROW EXECUTE FUNCTION check_score_within_max();
+CREATE TRIGGER
+CREATE FUNCTION check_max_marks_not_below_scores()
+RETURNS TRIGGER AS $$
+DECLARE
+    highest_score NUMERIC(6,2);
+BEGIN
+    SELECT MAX(score) INTO highest_score
+    FROM results
+    WHERE exam_id = NEW.exam_id;
+
+    IF highest_score IS NOT NULL AND NEW.max_marks < highest_score THEN
+        RAISE EXCEPTION 'Maximum marks cannot be lower than an existing score (%).',
+            highest_score
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION
+CREATE TRIGGER trg_exam_max_marks_guard
+    BEFORE UPDATE OF max_marks ON examinations
+    FOR EACH ROW EXECUTE FUNCTION check_max_marks_not_below_scores();
+CREATE TRIGGER
+CREATE VIEW v_result_details AS
+SELECT
+    r.result_id,
+    r.student_id,
+    s.first_name || ' ' || s.last_name              AS student_name,
+    s.level,
+    d.department_name,
+    c.course_id,
+    c.course_code,
+    c.course_title,
+    e.exam_id,
+    e.exam_title,
+    e.exam_type,
+    e.exam_date,
+    r.score,
+    e.max_marks,
+    ROUND(r.score / e.max_marks * 100, 2)          AS percentage,
+    COALESCE(g.grade_letter, 'N/A')                AS grade,
+    COALESCE(g.grade_point, 0)                     AS grade_point,
+    COALESCE(g.remark, 'No grade band')            AS remark,
+    CASE WHEN g.is_pass THEN 'PASS' ELSE 'FAIL' END AS status,
+    r.recorded_at,
+    r.updated_at
+FROM results r
+JOIN students     s ON s.student_id    = r.student_id
+JOIN departments  d ON d.department_id = s.department_id
+JOIN examinations e ON e.exam_id       = r.exam_id
+JOIN courses      c ON c.course_id     = e.course_id
+LEFT JOIN LATERAL (
+    SELECT gs.grade_letter, gs.grade_point, gs.remark, gs.is_pass
+    FROM grading_scale gs
+    WHERE gs.min_percent <= ROUND(r.score / e.max_marks * 100, 2)
+    ORDER BY gs.min_percent DESC
+    LIMIT 1
+) g ON TRUE;
+CREATE VIEW
+CREATE INDEX idx_students_names       ON students (last_name, first_name);
+CREATE INDEX
+CREATE INDEX idx_students_department  ON students (department_id);
+CREATE INDEX
+CREATE INDEX idx_courses_department   ON courses (department_id);
+CREATE INDEX
+CREATE INDEX idx_exams_course         ON examinations (course_id);
+CREATE INDEX
+CREATE INDEX idx_results_exam         ON results (exam_id);
+CREATE INDEX
+CREATE INDEX idx_activity_created     ON activity_log (created_at DESC);
+CREATE INDEX
+CREATE VIEW v_course_statistics AS
+SELECT
+    c.course_id,
+    c.course_code,
+    c.course_title,
+    d.department_name,
+    COUNT(DISTINCT e.exam_id)                                   AS examinations,
+    COUNT(v.result_id)                                          AS results_recorded,
+    COUNT(DISTINCT v.student_id)                                AS students_assessed,
+    ROUND(AVG(v.percentage), 2)                                 AS average_percentage,
+    ROUND(100.0 * COUNT(v.result_id) FILTER (WHERE v.status = 'PASS')
+          / NULLIF(COUNT(v.result_id), 0), 2)                   AS pass_rate
+FROM courses c
+JOIN departments d             ON d.department_id = c.department_id
+LEFT JOIN examinations e       ON e.course_id = c.course_id
+LEFT JOIN v_result_details v   ON v.exam_id = e.exam_id
+GROUP BY c.course_id, c.course_code, c.course_title, d.department_name;
+CREATE VIEW
+CREATE VIEW v_student_performance AS
+SELECT
+    s.student_id,
+    s.first_name || ' ' || s.last_name                          AS student_name,
+    d.department_name,
+    s.level,
+    COUNT(v.result_id)                                          AS results_taken,
+    ROUND(AVG(v.percentage), 2)                                 AS average_percentage,
+    COUNT(v.result_id) FILTER (WHERE v.status = 'PASS')         AS passed,
+    COUNT(v.result_id) FILTER (WHERE v.status = 'FAIL')         AS failed
+FROM students s
+JOIN departments d             ON d.department_id = s.department_id
+LEFT JOIN v_result_details v   ON v.student_id = s.student_id
+GROUP BY s.student_id, s.first_name, s.last_name, d.department_name, s.level;
+CREATE VIEW
+CREATE FUNCTION fn_grade_for(p_percentage NUMERIC)
+RETURNS VARCHAR AS $$
+    SELECT grade_letter
+    FROM grading_scale
+    WHERE min_percent <= p_percentage
+    ORDER BY min_percent DESC
+    LIMIT 1;
+$$ LANGUAGE sql STABLE;
+CREATE FUNCTION
+CREATE FUNCTION fn_student_average(p_student_id VARCHAR)
+RETURNS NUMERIC AS $$
+    SELECT ROUND(AVG(percentage), 2)
+    FROM v_result_details
+    WHERE student_id = p_student_id;
+$$ LANGUAGE sql STABLE;
+CREATE FUNCTION
+CREATE PROCEDURE sp_record_result(p_student_id VARCHAR, p_exam_id INT,
+                                  p_score NUMERIC, p_admin_id INT DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_old_score NUMERIC;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM students WHERE student_id = p_student_id) THEN
+        RAISE EXCEPTION 'Student % does not exist.', p_student_id;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM examinations WHERE exam_id = p_exam_id) THEN
+        RAISE EXCEPTION 'Examination % does not exist.', p_exam_id;
+    END IF;
+
+    SELECT score INTO v_old_score
+    FROM results
+    WHERE student_id = p_student_id AND exam_id = p_exam_id;
+
+    IF FOUND THEN
+        UPDATE results
+        SET score = p_score, recorded_by = p_admin_id
+        WHERE student_id = p_student_id AND exam_id = p_exam_id;
+
+        INSERT INTO activity_log (admin_id, action, entity, details)
+        VALUES (p_admin_id, 'UPDATE', 'result',
+                format('Score for %s (exam #%s) changed from %s to %s',
+                       p_student_id, p_exam_id, v_old_score, p_score));
+    ELSE
+        INSERT INTO results (student_id, exam_id, score, recorded_by)
+        VALUES (p_student_id, p_exam_id, p_score, p_admin_id);
+
+        INSERT INTO activity_log (admin_id, action, entity, details)
+        VALUES (p_admin_id, 'CREATE', 'result',
+                format('Recorded score %s for %s (exam #%s)', p_score, p_student_id, p_exam_id));
+    END IF;
+END;
+$$;
+CREATE PROCEDURE
+CREATE PROCEDURE sp_promote_students(p_from_level INT, p_department_id INT DEFAULT NULL,
+                                     p_admin_id INT DEFAULT NULL,
+                                     INOUT p_promoted INT DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF p_from_level NOT IN (100, 200, 300) THEN
+        RAISE EXCEPTION 'Only students at level 100, 200 or 300 can be promoted.';
+    END IF;
+
+    UPDATE students
+    SET level = level + 100
+    WHERE level = p_from_level
+      AND (p_department_id IS NULL OR department_id = p_department_id);
+    GET DIAGNOSTICS p_promoted = ROW_COUNT;
+
+    INSERT INTO activity_log (admin_id, action, entity, details)
+    VALUES (p_admin_id, 'UPDATE', 'student',
+            format('Promoted %s student(s) from level %s to %s',
+                   p_promoted, p_from_level, p_from_level + 100));
+END;
+$$;
+CREATE PROCEDURE
